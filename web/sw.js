@@ -1,5 +1,6 @@
 // Cross-origin isolation (COOP / COEP for SharedArrayBuffer + WASM threads) + PWA offline cache.
-const CACHE = "tinyasr-pwa-v1";
+const SHELL_CACHE = "tinyasr-shell-v2";
+const MODEL_CACHE = "tinyasr-models-v1";
 const SHELL = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 function withCoi(res) {
@@ -13,7 +14,7 @@ function withCoi(res) {
 
 self.addEventListener("install", ev => {
   ev.waitUntil(
-    caches.open(CACHE)
+    caches.open(SHELL_CACHE)
       .then(c => c.addAll(SHELL))
       .catch(() => {})
       .then(() => self.skipWaiting())
@@ -23,7 +24,7 @@ self.addEventListener("install", ev => {
 self.addEventListener("activate", ev => {
   ev.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      .then(keys => Promise.all(keys.filter(k => k !== SHELL_CACHE && k !== MODEL_CACHE && k !== "tinyasr-pwa-v1").map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -42,9 +43,9 @@ self.addEventListener("fetch", ev => {
   // Heavy binary assets (WASM & models): cache-first for fast offline reuse
   if (/\.(wasm|gz|tzf|onnx|bin|tpar)$/i.test(url.pathname)) {
     ev.respondWith((async () => {
-      const cache = await caches.open(CACHE);
-      const hit = await cache.match(r);
+      const hit = await caches.match(r);
       if (hit) return withCoi(hit);
+      const cache = await caches.open(MODEL_CACHE);
       const res = await fetch(r);
       if (res.ok) cache.put(r, res.clone());
       return withCoi(res);
@@ -54,7 +55,7 @@ self.addEventListener("fetch", ev => {
 
   // App shell (HTML / manifest / icons): network-first with offline cache fallback
   ev.respondWith((async () => {
-    const cache = await caches.open(CACHE);
+    const cache = await caches.open(SHELL_CACHE);
     try {
       const res = await fetch(r);
       if (res.ok) cache.put(r, res.clone());

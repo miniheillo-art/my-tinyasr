@@ -1,7 +1,7 @@
 {
-  "name": "TinyASR 离线语音转文字",
+  "name": "TinyASR",
   "short_name": "TinyASR",
-  "description": "纯本地离线语音识别（中文 / 英文 / 日语），音频不上传服务器。",
+  "description": "纯本地离线语音转文字（普通话 / 粤语 / 英语 / 日语），音频不上传服务器。",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
