@@ -1,0 +1,25 @@
+{
+  "name": "TinyASR 离线语音转文字",
+  "short_name": "TinyASR",
+  "description": "纯本地离线语音识别（中文 / 英文 / 日语），音频不上传服务器。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#151514",
+  "theme_color": "#2f6fde",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

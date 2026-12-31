@@ -1,16 +1,68 @@
-// Cross-origin isolation for a static host (GitHub Pages can't set headers): every response this page and its workers
-// get comes back with COOP / COEP, so SharedArrayBuffer and WebAssembly threads work (index.html registers it).
-self.addEventListener("install", () => self.skipWaiting());
-self.addEventListener("activate", ev => ev.waitUntil(self.clients.claim()));
+// Cross-origin isolation (COOP / COEP for SharedArrayBuffer + WASM threads) + PWA offline cache.
+const CACHE = "tinyasr-pwa-v1";
+const SHELL = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
+
+function withCoi(res) {
+  if (!res || res.status === 0) return res;
+  const h = new Headers(res.headers);
+  h.set("Cross-Origin-Opener-Policy", "same-origin");
+  h.set("Cross-Origin-Embedder-Policy", "require-corp");
+  h.set("Cross-Origin-Resource-Policy", "cross-origin");
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+}
+
+self.addEventListener("install", ev => {
+  ev.waitUntil(
+    caches.open(CACHE)
+      .then(c => c.addAll(SHELL))
+      .catch(() => {})
+      .then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener("activate", ev => {
+  ev.waitUntil(
+    caches.keys()
+      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
+});
+
 self.addEventListener("fetch", ev => {
   const r = ev.request;
+  if (r.method !== "GET") return;
   if (r.cache === "only-if-cached" && r.mode !== "same-origin") return;
-  ev.respondWith(fetch(r).then(res => {
-    if (res.status === 0) return res;  // opaque: as it is
-    const h = new Headers(res.headers);
-    h.set("Cross-Origin-Opener-Policy", "same-origin");
-    h.set("Cross-Origin-Embedder-Policy", "require-corp");
-    h.set("Cross-Origin-Resource-Policy", "cross-origin");
-    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
-  }));
+
+  const url = new URL(r.url);
+  if (url.origin !== self.location.origin) {
+    ev.respondWith(fetch(r).then(withCoi));
+    return;
+  }
+
+  // Heavy binary assets (WASM & models): cache-first for fast offline reuse
+  if (/\.(wasm|gz|tzf|onnx|bin|tpar)$/i.test(url.pathname)) {
+    ev.respondWith((async () => {
+      const cache = await caches.open(CACHE);
+      const hit = await cache.match(r);
+      if (hit) return withCoi(hit);
+      const res = await fetch(r);
+      if (res.ok) cache.put(r, res.clone());
+      return withCoi(res);
+    })());
+    return;
+  }
+
+  // App shell (HTML / manifest / icons): network-first with offline cache fallback
+  ev.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    try {
+      const res = await fetch(r);
+      if (res.ok) cache.put(r, res.clone());
+      return withCoi(res);
+    } catch (err) {
+      const hit = await cache.match(r) || (r.mode === "navigate" ? await cache.match("./index.html") : null);
+      if (hit) return withCoi(hit);
+      throw err;
+    }
+  })());
 });

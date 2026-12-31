@@ -3,6 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2f6fde">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="TinyASR">
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" type="image/png" href="./icon-192.png">
+<link rel="apple-touch-icon" href="./icon-192.png">
 <title>tinyasr on device</title>
 <style>
 :root {
@@ -51,6 +58,7 @@ progress { width: 160px; height: 8px; vertical-align: middle; }
     <label class="file" id="filebtn">Transcribe a file…<input type="file" id="file" accept="audio/*,video/*" disabled></label>
     <button id="clear" disabled>Clear</button>
     <button id="save" hidden>Save audio</button>
+    <button id="install" hidden>安装到桌面</button>
   </div>
   <div id="dl" hidden></div>
   <div id="status">Loading…</div>
@@ -786,14 +794,32 @@ $("player").addEventListener("timeupdate", () => {
   if (cur) cur.classList.add("now");
 });
 
+// PWA install prompt button (appears automatically when browser supports installing the app)
+let deferredInstall = null;
+window.addEventListener("beforeinstallprompt", ev => {
+  ev.preventDefault();
+  deferredInstall = ev;
+  $("install").hidden = false;
+});
+$("install").onclick = async () => {
+  if (!deferredInstall) return;
+  deferredInstall.prompt();
+  await deferredInstall.userChoice;
+  deferredInstall = null;
+  $("install").hidden = true;
+};
+window.addEventListener("appinstalled", () => { $("install").hidden = true; });
+
 // threads need the page cross-origin isolated (COOP / COEP headers), which a static host (GitHub Pages) can't send:
-// sw.js adds them to every response; the first visit reloads once it controls the page (once: if isolation still
-// fails, e.g. service workers off, the page runs on one thread)
-if (!self.crossOriginIsolated && window.isSecureContext && "serviceWorker" in navigator) {
+// sw.js adds them to every response and caches the app + models for offline use; the first visit reloads once it
+// controls the page (once: if isolation still fails, e.g. service workers off, the page runs on one thread)
+if (window.isSecureContext && "serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js").then(() => navigator.serviceWorker.ready).then(() => {
-    let tried = false;
-    try { tried = sessionStorage.getItem("tinyasr.coi") === "1"; sessionStorage.setItem("tinyasr.coi", "1"); } catch {}
-    if (!tried) location.reload();
+    if (!self.crossOriginIsolated) {
+      let tried = false;
+      try { tried = sessionStorage.getItem("tinyasr.coi") === "1"; sessionStorage.setItem("tinyasr.coi", "1"); } catch {}
+      if (!tried) location.reload();
+    }
   }).catch(err => console.warn("sw.js:", err));
 }
 boot().catch(err => status("Failed to start: " + esc(err.message)));
