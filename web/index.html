@@ -295,13 +295,71 @@ const MODELS = [
   // Japanese (TZF7, tinyasr 9: Zapformer c6 NO LSTM, 3 writing systems: Standard, Pure Hiragana, Pure Katakana + native English CS)
   { file: "ja.tzf", name: "日语（标准/假名）", langs: ["ja", "ja-Hira", "ja-Kana"], mb: 37.0 },
 ];
-// fetches name.gz, or name itself when there's no .gz
-async function fetchModelFile(name) {
-  const r = await fetch(name + ".gz");
-  if (r.ok) return r;
+// fetches name.gz (or name itself when there's no .gz), using Cache Storage directly because ../models/ is outside
+// web/sw.js's scope (GitHub Pages sends cache-control: max-age=600, so HTTP cache alone expires after 10 minutes).
+const MODEL_CACHE = "tinyasr-models-v1";
+const cachedModels = new Set();
+const absUrl = u => new URL(u, location.href).href;
+async function openModelCache() {
+  if (!("caches" in window)) return null;
+  try { return await caches.open(MODEL_CACHE); } catch { return null; }
+}
+async function saveModelCache(url, blob) {
+  const c = await openModelCache();
+  if (!c) return;
+  try {
+    await c.put(absUrl(url), new Response(blob, {
+      status: 200,
+      headers: { "Content-Type": "application/gzip", "Content-Length": String(blob.size) },
+    }));
+    cachedModels.add(absUrl(url));
+    try { navigator.storage?.persist?.().catch(() => {}); } catch {}
+  } catch (err) { console.warn("cache.put:", err); }
+}
+async function checkModelCache(name) {
+  const c = await openModelCache();
+  if (!c) return null;
+  for (const u of [name + ".gz", name]) {
+    const key = absUrl(u);
+    const hit = await c.match(key);
+    if (hit) { cachedModels.add(key); return { res: hit, url: u, fromCache: true }; }
+  }
+  return null;
+}
+async function fetchModelFile(name, save = true) {
+  const cached = await checkModelCache(name);
+  if (cached) return cached.res;
+  const gzUrl = name + ".gz";
+  const r = await fetch(gzUrl);
+  if (r.ok) {
+    if (save) {
+      const blob = await r.blob();
+      await saveModelCache(gzUrl, blob);
+      return new Response(blob, { status: 200, headers: { "Content-Type": "application/gzip", "Content-Length": String(blob.size) } });
+    }
+    r._modelUrl = gzUrl;
+    return r;
+  }
   const plain = await fetch(name);
   if (!plain.ok) throw new Error(`${name}: ${plain.status} ${plain.statusText}`);
+  if (save) {
+    const blob = await plain.blob();
+    await saveModelCache(name, blob);
+    return new Response(blob, { status: 200, headers: { "Content-Type": "application/octet-stream", "Content-Length": String(blob.size) } });
+  }
+  plain._modelUrl = name;
   return plain;
+}
+function isCached(file) {
+  const p = BASE + file;
+  return cachedModels.has(absUrl(p + ".gz")) || cachedModels.has(absUrl(p));
+}
+function refreshModelLabels() {
+  const sel = $("model");
+  for (const [i, M] of MODELS.entries()) {
+    const opt = sel.querySelector(`option[value="${i}"]`);
+    if (opt) opt.textContent = M.name + (isCached(M.file) ? "（已缓存）" : "");
+  }
 }
 // gzip data unpacked; anything else as it is (a plain file, or one the server already unpacked: Content-Encoding)
 async function gunzip(buf) {
@@ -309,7 +367,7 @@ async function gunzip(buf) {
   if (b[0] !== 0x1f || b[1] !== 0x8b) return buf;
   return new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
 }
-const NAMES = { en: "英语", ru: "俄语", uk: "乌克兰语", es: "西班牙语", it: "意大利语", pt: "葡萄牙语", uz: "乌兹别克语", fa: "波斯语", km: "高棉语", ar: "阿拉伯语", id: "印尼语", ms: "马来语", fr: "法语", de: "德语", zh: "中文", ja: "日语", tr: "土耳其语", az: "阿塞拜疆语", hi: "印地语", mr: "马拉地语", ur: "乌尔都语", pl: "波兰语", cs: "捷克语", sk: "斯洛伐克语", bg: "保加利亚语", sr: "塞尔维亚语", sr_latn: "塞尔维亚语（拉丁）", hr: "克罗地亚语", bs: "波斯尼亚语", sl: "斯洛文尼亚语", mk: "马其顿语", gu: "古吉拉特语", bn: "孟加拉语", pa: "旁遮普语", si: "僧伽罗语", or: "奥里亚语", as: "阿萨姆语", ta: "泰米尔语", te: "泰卢固语", kn: "卡纳达语", ml: "马拉雅拉姆语", hu: "匈牙利语", fi: "芬兰语", et: "爱沙尼亚语", ro: "罗马尼亚语", sq: "阿尔巴尼亚语", el: "希腊语", ka: "格鲁吉亚语", hy: "亚美尼亚语", yue: "粤语", lt: "立陶宛语", lv: "拉脱维亚语", ku: "库尔德语", kmr: "北库尔德语", ckb: "中库尔德语", tt: "鞑靼语", ba: "巴什基尔语", mn: "蒙古语", tg: "塔吉克语", tk: "土库曼语", am: "阿姆哈拉语", be: "白俄罗斯语", ko: "韩语", vi: "越南语", th: "泰语", lo: "老挝语", my: "缅甸语", he: "希伯来语", nl: "荷兰语", sv: "瑞典语", no: "挪威语", da: "丹麦语" };
+const NAMES = { other: "其他", kk: "哈萨克语", en: "英语", ru: "俄语", uk: "乌克兰语", es: "西班牙语", it: "意大利语", pt: "葡萄牙语", uz: "乌兹别克语", fa: "波斯语", km: "高棉语", ar: "阿拉伯语", id: "印尼语", ms: "马来语", fr: "法语", de: "德语", zh: "中文", ja: "日语", tr: "土耳其语", az: "阿塞拜疆语", hi: "印地语", mr: "马拉地语", ur: "乌尔都语", pl: "波兰语", cs: "捷克语", sk: "斯洛伐克语", bg: "保加利亚语", sr: "塞尔维亚语", sr_latn: "塞尔维亚语（拉丁）", hr: "克罗地亚语", bs: "波斯尼亚语", sl: "斯洛文尼亚语", mk: "马其顿语", gu: "古吉拉特语", bn: "孟加拉语", pa: "旁遮普语", si: "僧伽罗语", or: "奥里亚语", as: "阿萨姆语", ta: "泰米尔语", te: "泰卢固语", kn: "卡纳达语", ml: "马拉雅拉姆语", hu: "匈牙利语", fi: "芬兰语", et: "爱沙尼亚语", ro: "罗马尼亚语", sq: "阿尔巴尼亚语", el: "希腊语", ka: "格鲁吉亚语", hy: "亚美尼亚语", yue: "粤语", lt: "立陶宛语", lv: "拉脱维亚语", ku: "库尔德语", kmr: "北库尔德语", ckb: "中库尔德语", tt: "鞑靼语", ba: "巴什基尔语", mn: "蒙古语", tg: "塔吉克语", tk: "土库曼语", am: "阿姆哈拉语", be: "白俄罗斯语", ko: "韩语", vi: "越南语", th: "泰语", lo: "老挝语", my: "缅甸语", he: "希伯来语", nl: "荷兰语", sv: "瑞典语", no: "挪威语", da: "丹麦语" };
 // Auto-detect: the model each language is recognized with
 const MODEL_OF = {
   zh: MODELS.findIndex(m => m.file === "zh.tzf"),
@@ -406,6 +464,7 @@ async function boot() {
   for (const [i, M] of MODELS.entries()) $("model").insertAdjacentHTML("beforeend", `<option value="${i}">${esc(M.name)}</option>`);
   $("model").value = "auto";
   fillLangs();
+  Promise.all(MODELS.map(M => checkModelCache(BASE + M.file))).then(refreshModelLabels);
   lidBoot().catch(err => console.warn("tinylid:", err));
   const [wasm, vad, para, mt] = await Promise.all([
     pick("tinyasr"),
@@ -428,14 +487,31 @@ function getModel(i) {
     const dl = $("dl"); dl.hidden = false;
     const show = (a, b) => dl.innerHTML = `正在下载 ${esc(M.name)} 模型… <progress value="${a}" max="${b || 1}"></progress> ${(a / 1e6).toFixed(1)} / ${(b / 1e6).toFixed(1)} MB`;
     try {
-      const r = await fetchModelFile(BASE + M.file);
-      const total = +r.headers.get("content-length") || M.mb * 1e6, rd = r.body.getReader(), parts = [];
-      let got = 0; show(0, total);
-      for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; show(got, total); }
-      dl.innerHTML = `正在加载 ${esc(M.name)} 模型…`;
-      const buf = await gunzip(await new Blob(parts).arrayBuffer());
+      const hit = await checkModelCache(BASE + M.file);
+      let blob;
+      if (hit) {
+        dl.innerHTML = `正在从本机缓存加载 ${esc(M.name)} 模型…`;
+        blob = await hit.res.blob();
+      } else {
+        const r = await fetchModelFile(BASE + M.file, false);
+        const exactLen = +r.headers.get("content-length") || 0;
+        const total = exactLen || M.mb * 1e6, rd = r.body.getReader(), parts = [];
+        let got = 0; show(0, total);
+        for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; show(got, total); }
+        blob = new Blob(parts);
+        const encoded = Boolean(r.headers.get("content-encoding"));
+        if (encoded || !exactLen || blob.size === exactLen) {
+          await saveModelCache(r._modelUrl || (BASE + M.file + ".gz"), blob);
+          refreshModelLabels();
+        }
+        dl.innerHTML = `正在加载 ${esc(M.name)} 模型…`;
+      }
+      const buf = await gunzip(await blob.arrayBuffer());
       worker.postMessage({ type: "model", file: M.file, buf }, [buf]);
-    } catch (err) { dl.innerHTML = `模型下载失败（${esc(BASE + M.file)}）：${esc(err.message)}`; }
+    } catch (err) {
+      delete loading[M.file];
+      dl.innerHTML = `模型下载失败（${esc(BASE + M.file)}）：${esc(err.message)}`;
+    }
   })();
   return p;
 }

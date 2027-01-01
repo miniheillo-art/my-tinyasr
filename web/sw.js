@@ -1,5 +1,6 @@
 // Cross-origin isolation (COOP / COEP for SharedArrayBuffer + WASM threads) + PWA offline cache.
-const SHELL_CACHE = "tinyasr-shell-v2";
+// Note: ../models/* is outside web/ scope, so index.html caches model files directly in MODEL_CACHE.
+const SHELL_CACHE = "tinyasr-shell-v3";
 const MODEL_CACHE = "tinyasr-models-v1";
 const SHELL = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
